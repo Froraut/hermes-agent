@@ -184,11 +184,13 @@ describe('useVoiceRecorder STT readiness barrier', () => {
     // so the load wait is not inside the transcribe request's budget.
     expect(transcribe).not.toHaveBeenCalled()
 
+    expect(hook.result.current.voiceActivityState.preparingSpeech).toBe(true)
     settleWarmup()
     await act(async () => {
       await stopping
     })
 
+    expect(hook.result.current.voiceActivityState.preparingSpeech).toBe(false)
     // Readiness established → the clip is submitted and transcribes.
     await waitFor(() => expect(transcribe).toHaveBeenCalledTimes(1))
     expect(await transcribe.mock.results[0].value).toBe('hello world')

@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 
 from agent import empty_response_guard as _empty_guard
 from agent.message_metadata import append_message
+from agent.repetition_guard import REPETITION_FINAL_HINT
 from agent.message_sanitization import _sanitize_surrogates
 from agent.compaction.turn.preflight_flow import _refund_api_call
 from agent.turn_interrupt_exit import interruptible_backoff_sleep
@@ -88,6 +89,10 @@ def add_empty_response_retry_hint(agent: Any, api_messages: list[dict[str, Any]]
     if not hint or not api_messages or api_messages[-1].get("role") not in {"user", "tool"}:
         return ""
     tail = api_messages[-1]
+    if hint == REPETITION_FINAL_HINT and tail.get("role") == "tool":
+        # Preserve the tool result byte-for-byte, even on the wire.
+        api_messages.append({"role": "user", "content": hint})
+        return hint
     content = tail.get("content")
     suffix = "\n\n" + hint
     if isinstance(content, list):

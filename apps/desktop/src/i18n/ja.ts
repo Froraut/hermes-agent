@@ -2992,6 +2992,7 @@ export const jaOverrides = {
     couldNotPreview: label => `${label} をプレビューできませんでした`,
     removeAttachment: label => `${label} を削除`,
     dictating: '口述中',
+    preparingSpeech: '音声認識を準備中',
     preparingAudio: '音声を準備中',
     speakingResponse: '応答を読み上げ中',
     readingAloud: '読み上げ中',

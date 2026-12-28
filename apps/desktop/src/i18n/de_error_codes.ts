@@ -20,6 +20,10 @@ export const deErrorCodes: Partial<ThreadCopy['errorCodes']> = {
     title: 'Der API-Schlüssel dieses Chats hat sich geändert',
     body: 'Dieser Chat wurde mit einem API-Schlüssel gestartet, der inzwischen geändert oder entfernt wurde, daher wurde Ihre Nachricht nicht gesendet. Ein offener Chat wechselt nie von selbst zu einem anderen Schlüssel. Wählen Sie „Neue Session starten“, um Ihren aktuellen Schlüssel zu verwenden.'
   },
+  repetition_loop: {
+    title: 'Das Modell wiederholt sich ständig',
+    body: 'Hermes hat die Antwort gestoppt. Prüfen Sie die bisherigen Aktionen und wählen Sie dann ein anderes Modell.'
+  },
   local_runtime_unavailable: {
     title: 'Lokaler Modellserver nicht erreichbar',
     body: 'Der lokale Modellserver läuft noch nicht: Er startet möglicherweise noch. Versuchen Sie es gleich noch einmal oder wechseln Sie zu einem anderen Modell.',

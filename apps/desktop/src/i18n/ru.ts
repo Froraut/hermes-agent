@@ -3206,6 +3206,7 @@ export const ruOverrides = {
     couldNotPreview: label => `Не удалось предпросмотреть ${label}`,
     removeAttachment: label => `Удалить ${label}`,
     dictating: 'Диктовка',
+    preparingSpeech: 'Подготовка распознавания речи',
     preparingAudio: 'Подготовка аудио',
     speakingResponse: 'Зачитывает ответ',
     readingAloud: 'Читает вслух',

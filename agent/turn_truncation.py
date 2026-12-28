@@ -19,7 +19,7 @@ from agent.error_classifier import FailoverReason
 from agent.interrupt_control import note_model_response
 from agent.message_metadata import append_message
 from agent.message_sanitization import close_interrupted_tool_sequence
-from agent.repetition_guard import is_repetition_dominated
+from agent.repetition_guard import RepetitionRecovery, is_repetition_dominated
 from agent.turn_api_call import stop_thinking_spinner
 from agent.turn_failure_copy import content_policy_copy, provider_label_for, site_copy, stamp_failure
 from agent.route_verdicts import count_failed_route_attempt
@@ -118,8 +118,9 @@ def repetition_copy(stopping: str, outcome: str, refusal: str) -> tuple[str, str
     return (
         f"🔁 Response dominated by repeated text — stopping {stopping}.",
         "⚠️ **Response Stopped — Repetition Detected**\n\nThe model fell into a repetition loop while "
-        f"writing this response, {outcome}\n\n→ Switch to a different model with `/model`\n"
-        "→ Or resend your message (your conversation history is preserved)",
+        f"writing this response, {outcome}\n\n"
+        "Earlier actions may have completed. Check their results before repeating them. "
+        "You can switch models with `/model`.",
         f"Model output entered a repetition loop{refusal} degenerate response.",
     )
 
@@ -134,6 +135,19 @@ _REPETITION_STREAM_CUT = repetition_copy(
     "so the stream was stopped instead of running on. The partial response was discarded.",
     " and the stream was cut mid-loop; discarding the",
 )
+
+def repetition_recovery_failed(agent: Any, state: Any) -> dict[str, Any]:
+    """Never feed a failed answer-only attempt back into continuation, retries or tools."""
+    state.thinking_spinner = stop_thinking_spinner(agent, state.thinking_spinner)
+    agent._empty_response_retry_hint = None
+    agent._cleanup_task_resources(state.effective_task_id)
+    agent._persist_session(state.messages, state.conversation_history)
+    return stamp_failure(partial_result(
+        state.messages, state.api_call_count, site_copy("repetition_loop"),
+        "Model output entered a repetition loop. No safe final answer was available.",
+    ), "repetition_loop", False)
+
+
 _CEILING_NO_TEXT = (
     "⚠️ **No visible answer was produced.** The model hit its output-token limit on every "
     "continuation attempt — its reasoning consumed the entire budget each time.\n\nTo fix this:\n"
@@ -463,7 +477,7 @@ def recover_from_truncation(
     messages: list[dict[str, Any]], conversation_history: Any, api_kwargs: Any, api_call_count: int,
     effective_task_id: Any, current_turn_user_idx: Any, length_continue_retries: int,
     truncated_response_parts: list[tuple[str, bool]], truncated_tool_call_retries: int, retry_count: int,
-    compression_attempts: int,
+    compression_attempts: int, repetition_recovery: RepetitionRecovery | None = None,
 ) -> TruncationVerdict:
     """Recover from a truncated response. Order is load-bearing: thinking exhaustion and
     repetition abort BEFORE any continuation; a content-filter stall escalates to the
@@ -479,11 +493,23 @@ def recover_from_truncation(
         compression_attempts=compression_attempts,
     )
     if getattr(response, "_runaway_repetition", False):
-        # The streaming call cut a live repetition loop: a continuation would only re-enter it,
-        # whatever the partial or its tool calls look like.
+        # Never seed a continuation with the loop, its reasoning or any pending calls.
+        # Only a separate, budgeted final request may use the existing clean transcript.
+        if (repetition_recovery is not None and _prompt_filled_window(agent, response) is None
+                and repetition_recovery.arm(agent, response, api_call_count)):
+            if length_continue_retries:
+                # Drop only this turn's ephemeral continuation trail. A fresh answer
+                # must not be stitched onto drafts or follow an unanswered nudge.
+                collapse_continuation_trail(
+                    agent, messages, current_turn_user_idx, finish_reason="length", parts=[],
+                )
+                st.length_continue_retries = 0
+                st.truncated_response_parts = []
+            agent._emit_diagnostic_wait("Repetition detected. Asking once for a final answer without tools.")
+            return st.done("break")
         line, user_response, error = _REPETITION_STREAM_CUT
         agent._vprint(f"{agent.log_prefix}{line}", force=True, diagnostic=True)
-        return st.end_turn(user_response, error)
+        return st.end_turn(user_response, error, failure=("repetition_loop", False))
     st.window_filled = _prompt_filled_window(agent, response)
     if st.is_stub and getattr(response, "_clean_eof", False):
         _banner = ("Response truncated — server ended the stream without ever sending finish_reason "
@@ -537,6 +563,8 @@ def recover_from_truncation(
     if abort is not None:
         line, user_response, error = abort
         agent._vprint(f"{agent.log_prefix}{line}", force=True, diagnostic=True)
+        if abort is _REPETITION_DOMINATED:
+            return st.end_turn(user_response, error, failure=("repetition_loop", False))
         return st.end_turn(user_response, error)
 
     if agent.api_mode in _CONTINUABLE_MODES:

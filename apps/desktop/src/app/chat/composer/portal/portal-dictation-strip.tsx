@@ -161,7 +161,9 @@ export function PortalDictationStrip({ activity, cancel, onStop, onStopAndSend }
           data-slot="portal-dictation-processing"
         >
           <Loader2 aria-hidden className={cn('animate-spin', iconSize.sm)} />
-          <span className="portal-dictation-processing-label">{c.transcribing}</span>
+          <span className="portal-dictation-processing-label">
+            {activity.preparingSpeech ? c.preparingSpeech : c.transcribing}
+          </span>
         </span>
       ) : (
         <DictationWaveform levelStore={activity.levelStore} />

@@ -290,7 +290,7 @@ export function reconcilePersistedLiveTurn(
               parts: text.trim() ? [assistantTextPart(text)] : [],
               pending: final && Boolean(inflight.streaming),
               ...(!final ? { interim: true } : {}),
-              ...(error ? { error, errorSurface: parseErrorSurface(inflight.error_surface) ?? undefined } : {})
+              ...(error ? { error, errorSurface: parseErrorSurface(inflight.error_surface, error) ?? undefined } : {})
             }
           ]
         : []

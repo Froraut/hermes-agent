@@ -3851,6 +3851,7 @@ export const zhOverrides = {
     couldNotPreview: label => `无法预览 ${label}`,
     removeAttachment: label => `移除 ${label}`,
     dictating: '听写中',
+    preparingSpeech: '正在准备语音识别',
     preparingAudio: '正在准备音频',
     speakingResponse: '正在朗读回复',
     readingAloud: '朗读中',

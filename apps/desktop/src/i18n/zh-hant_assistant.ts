@@ -192,6 +192,10 @@ export const zhHantAssistant = {
           title: provider => `${provider} 拒絕了此請求`,
           body: provider => `${provider} 無法接受此對話的結構。請切換服務商；若問題持續，請開始新的聊天。`
         },
+        repetition_loop: {
+          title: '模型不斷重複相同內容',
+          body: 'Hermes 已停止產生回覆。請檢查已執行的操作，再選擇其他模型。'
+        },
         truncated: {
           title: '回覆被截斷',
           body: (_provider, model) =>

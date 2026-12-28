@@ -17,6 +17,7 @@ from agent.message_sanitization import sanitize_outbound_kwargs, strip_images_fo
 from agent.compaction.modes.prepared import has_deferred_prepared_guard, note_output_reserve
 from agent.prompt_cache_lifecycle import cancel_prompt_cache_warming, start_in_flight_prompt_cache_warming
 from agent.prompt_cache_lifecycle.miss import sent_body, stage_request as stage_cache_miss_request
+from agent.repetition_guard import REPETITION_FINAL_HINT
 from agent.turn_surface_tools import request_tools
 from hermes_cli.observability.shared_metrics_efficiency import observe_request_prefix, observe_request_tools
 from utils import env_var_enabled
@@ -162,6 +163,8 @@ def build_request_payload(
     observe_request_tools(agent, tools_for_api)
     one_shot_cap = agent._ephemeral_max_output_tokens is not None  # the build consumes it
     api_kwargs = build_planned_kwargs(agent, api_messages, tools_for_api)
+    if getattr(agent, "_empty_response_retry_hint", None) == REPETITION_FINAL_HINT:
+        api_kwargs["tool_choice"] = "none"
     if agent.api_mode == "codex_responses":
         from agent.codex_responses_adapter import drops_replay_item_ids
 

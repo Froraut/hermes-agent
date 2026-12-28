@@ -4396,6 +4396,7 @@ export const esOverrides = {
     couldNotPreview: label => `No se pudo previsualizar ${label}`,
     removeAttachment: label => `Quitar ${label}`,
     dictating: 'Dictando',
+    preparingSpeech: 'Preparando el reconocimiento de voz',
     preparingAudio: 'Preparando audio',
     speakingResponse: 'Respuesta hablada',
     readingAloud: 'Leyendo en voz alta',

@@ -418,10 +418,10 @@ function appendFailedTurnCard(result: ChatMessage[], message: SessionMessage, in
     return false
   }
 
-  // The free-limit card already explains why this prompt stopped and offers the
-  // resend. It represents the durable boundary itself, not an extra zero-row
-  // card followed by a contradictory generic "send it again" notice.
-  const replacesNotice = failure.errorSurface?.code === 'free_plan_limit'
+  // These cards explain how to recover. Let them represent the durable boundary
+  // so a generic "send it again" notice cannot offer a contradictory action.
+  const code = failure.errorSurface?.code
+  const replacesNotice = code === 'free_plan_limit' || code === 'repetition_loop'
   result.push({
     id: storedRendererId(message, 'error') ?? `${message.timestamp || Date.now()}-${index}-failed-turn-error`,
     role: 'assistant',

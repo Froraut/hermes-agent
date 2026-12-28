@@ -51,6 +51,8 @@ class _FakeEndpoint:
     def __init__(self, channel: str, text: str, *, endless: bool, prefix: str = "") -> None:
         self.channel, self.text, self.endless, self.prefix = channel, text, endless, prefix
         self.requests = 0
+        self.payloads = []
+        self.recovery = None
         self._stop = threading.Event()
         endpoint = self
 
@@ -67,8 +69,11 @@ class _FakeEndpoint:
                 self.wfile.write(body)
 
             def do_POST(self):
-                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                endpoint.payloads.append(json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0))))
                 endpoint.requests += 1
+                if endpoint.recovery == "unavailable" and endpoint.requests >= 3:
+                    self.send_error(503)
+                    return
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Connection", "close")
@@ -111,6 +116,28 @@ class _FakeEndpoint:
                 "id": "chatcmpl-fixture", "object": "chat.completion.chunk", "created": 0, "model": "fixture-local",
                 "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
             }) + "\n\n"
+
+        if self.recovery and self.requests != 2:
+            if self.requests == 1 and self.recovery == "continuation":
+                yield chunk({"content": "Abandoned draft."})
+                yield chunk({}, "length")
+            elif self.requests == 1 or self.recovery == "tool":
+                yield chunk({"tool_calls": [{"index": 0, "type": "function", "id": f"todo-{self.requests}",
+                                             "function": {"name": "todo_list", "arguments": "{}"}}]})
+                yield chunk({}, "tool_calls")
+            elif self.recovery == "stall":
+                yield chunk({"content": "I will now check."})
+                yield chunk({}, "stop")
+            elif self.recovery == "blank":
+                yield chunk({}, "stop")
+            elif self.recovery != "loop":
+                yield chunk({"content": "No tasks remain."})
+                yield chunk({}, "stop" if self.recovery == "continuation" else self.recovery)
+            else:
+                yield chunk({"content": self.text})
+                yield chunk({}, "stop")
+            yield "data: [DONE]\n\n"
+            return
 
         for n, piece in enumerate(self._pieces()):
             if self.channel == _LOOP_BEHIND_DETAILS:
@@ -162,12 +189,13 @@ def endpoint(monkeypatch):
         server.close()
 
 
-def _run_turn(server: _FakeEndpoint, api_mode: str) -> dict:
+def _run_turn(server: _FakeEndpoint, api_mode: str, *, model="fixture-local", provider="custom",
+              max_iterations=3) -> dict:
     from run_agent import AIAgent
 
     agent = AIAgent(
-        model="fixture-local", provider="custom", base_url=server.url, api_key="fixture", api_mode=api_mode,
-        quiet_mode=True, skip_memory=True, skip_context_files=True, enabled_toolsets=[], max_iterations=3,
+        model=model, provider=provider, base_url=server.url, api_key="fixture", api_mode=api_mode,
+        quiet_mode=True, skip_memory=True, skip_context_files=True, enabled_toolsets=["todo"] if server.recovery else [], max_iterations=max_iterations,
     )
     outcome: dict = {}
 
@@ -206,7 +234,8 @@ def test_looping_stream_is_cut_without_a_stream_callback(endpoint, api_mode, cha
 
     result = _run_turn(server, api_mode)
 
-    assert (result["completed"], result["failure_reason"]) == (False, "truncated")
+    assert (result["completed"], result["failure_reason"]) == (False, "repetition_loop")
+    assert result["failure_retryable"] is False
     assert "Repetition Detected" in result["final_response"]
     assert server.requests == 1  # cut once; never continued or retried into the same loop
     unit = loop.strip()[:40]
@@ -221,3 +250,71 @@ def test_repetitive_but_legitimate_stream_is_delivered(endpoint, text):
 
     assert result["completed"] is True
     assert result["final_response"] == text.strip()
+
+
+_LOCAL_QWEN = "atomicchat-qwen4-35b-a3b-v6-q5-k-m"
+
+
+@pytest.mark.parametrize(("provider", "recovery", "budget"), [
+    ("custom", "stop", 4),
+    ("atomicchat-qwen4-local", "stop", 4),
+    ("custom", "loop", 4),
+    ("custom", "tool", 4),
+    ("custom", "length", 4),
+    ("custom", "stop", 2),
+    ("custom", "unavailable", 4),
+    ("custom", "blank", 3),
+    ("custom", "stall", 3),
+    ("custom", "stop", 3),
+    ("custom", "content_filter", 4),
+])
+def test_local_repetition_allows_only_one_final_answer(endpoint, provider, recovery, budget):
+    server = endpoint("reasoning", _CYCLE_125650 * 150, endless=False)
+    server.recovery = recovery
+    result = _run_turn(server, "chat_completions", model=_LOCAL_QWEN, provider=provider, max_iterations=budget)
+
+    assert server.requests == result["api_calls"] == min(3, budget)
+    history = result["messages"]
+    assert len([m for m in history if m["role"] == "tool"]) == 1
+    assert _CYCLE_125650.strip() not in json.dumps([history, server.payloads])
+    assert [m["content"] for m in history if m["role"] == "user"] == ["Summarize the backlog."]
+    if budget > 2:
+        previous, final = server.payloads[1:]
+        assert final["model"] == previous["model"] == _LOCAL_QWEN
+        assert final["tool_choice"] == "none"
+        assert final["tools"] == previous["tools"]
+        prior = previous["messages"]
+        assert prior[-1]["role"] == "tool"
+        assert final["messages"][:len(prior)] == prior
+        assert final["messages"][-1]["role"] == "user"
+        assert final["messages"][-1]["content"] not in json.dumps(history)
+    if recovery == "stop" and budget > 2:
+        assert result["completed"] is True
+        assert result["final_response"] == "No tasks remain."
+    else:
+        assert result["completed"] is False
+        assert (result["failure_reason"], result["failure_retryable"]) == ("repetition_loop", False)
+
+
+def test_stop_cancels_pending_repetition_recovery(endpoint, monkeypatch):
+    from run_agent import AIAgent
+
+    server = endpoint("content", _CYCLE_125650 * 150, endless=False)
+    monkeypatch.setattr(AIAgent, "_emit_diagnostic_wait", lambda agent, *_: agent.interrupt("Stop"))
+    result = _run_turn(server, "chat_completions", model=_LOCAL_QWEN)
+
+    assert server.requests == 1
+    assert result["interrupted"]
+    assert _CYCLE_125650.strip() not in json.dumps(result["messages"])
+
+
+def test_repetition_during_continuation_starts_over_from_user_message(endpoint):
+    server = endpoint("content", _CYCLE_125650 * 150, endless=False)
+    server.recovery = "continuation"
+    result = _run_turn(server, "chat_completions", model=_LOCAL_QWEN, max_iterations=4)
+
+    assert server.requests == 3
+    assert "Abandoned draft." in json.dumps(server.payloads[1]["messages"])
+    assert "Abandoned draft." not in json.dumps([server.payloads[-1]["messages"], result["messages"]])
+    assert result["final_response"] == "No tasks remain."
+    assert [m["content"] for m in result["messages"] if m["role"] == "user"] == ["Summarize the backlog."]

@@ -23,7 +23,7 @@ from session_rules.turns import FAILED_TURN_DISPLAY_KIND, PARTIAL_FAILED_TURN_NO
 
 # Failure codes minted by loop sites that are not provider verdicts (see module docstring).
 SITE_FAILURE_CODES = frozenset({
-    "context_overflow", "truncated", "invalid_response", "empty_response", "loop_error",
+    "context_overflow", "truncated", "repetition_loop", "invalid_response", "empty_response", "loop_error",
     "interpreter_shutdown", "session_busy", "gateway_connection", "host_error",
     "malformed_tool_call",
 })
@@ -373,6 +373,12 @@ _FAILURE_CODE_COPY: dict[str, str] = {
         "malformed calls did not run, even after being shown the error. Earlier actions in this "
         "turn may have completed. Switch to a different model with /model, or ask for the work in "
         "smaller steps."
+    ),
+    "repetition_loop": (
+        "⚠️ **Response Stopped — Repetition Detected**\n\n"
+        "The model repeated itself and could not provide a final answer. Hermes discarded the "
+        "draft. Earlier actions may have completed. Check their results before repeating them, "
+        "or switch models with `/model`."
     ),
     "truncated": (
         "The model's reply was cut off before it finished (it hit its output length limit), so "

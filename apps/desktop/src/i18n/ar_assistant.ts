@@ -168,6 +168,10 @@ export const arAssistant = {
           body: provider =>
             `لم يقبل ${provider} طريقة بناء هذه المحادثة. بدّل المزوّد، أو ابدأ محادثة جديدة إذا تكرر ذلك.`
         },
+        repetition_loop: {
+          title: 'علق النموذج في حلقة تكرار',
+          body: 'أوقف Hermes الرد. تحقّق من الإجراءات التي نُفّذت بالفعل، ثم اختر نموذجًا آخر.'
+        },
         truncated: {
           title: 'انقطع الرد قبل اكتماله',
           body: (_provider, model) =>

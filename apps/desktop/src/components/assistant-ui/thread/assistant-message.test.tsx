@@ -16,7 +16,7 @@ import type { ErrorCardCopy } from '@/i18n/types'
 import { $touchPointer } from '@/lib/touch-interaction'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
 import { $displayTimestamps } from '@/store/display-timestamps'
-import { $activeSessionId } from '@/store/session'
+import { $activeSessionId, $modelPickerOpen } from '@/store/session'
 import { type SessionTileDelegate, setSessionTileDelegate } from '@/store/session-states'
 import { $settingsScopeOverride, $settingsScopeProfile } from '@/store/settings-scope'
 
@@ -622,6 +622,26 @@ describe('error card layout (Error System Overhaul)', () => {
     render(<Harness assistant={truncated()} />)
     fireEvent.click(await screen.findByRole('button', { name: en.assistant.thread.errorContinue }))
     expect(requestComposerInsert).toHaveBeenCalledWith('continue', { target: 'main' })
+  })
+
+  it('offers a model change without Continue or Retry when the model got stuck repeating', async () => {
+    render(<Harness assistant={failedMessage({ code: 'repetition_loop', layer: 'provider', retryable: false })} />)
+
+    const card = await screen.findByRole('alert')
+    expect(card.textContent).toContain('Model got stuck repeating')
+    expect(card.textContent).toMatch(/check .*actions/i)
+    expect(screen.queryByRole('button', { name: en.assistant.thread.errorContinue })).toBeNull()
+    expect(screen.queryByRole('button', { name: en.assistant.thread.errorRetry })).toBeNull()
+
+    const before = requestComposerSubmit.mock.calls.length
+    expect($modelPickerOpen.get()).toBe(false)
+    try {
+      fireEvent.click(screen.getByRole('button', { name: en.assistant.thread.errorChooseModel }))
+      expect($modelPickerOpen.get()).toBe(true)
+      expect(requestComposerSubmit).toHaveBeenCalledTimes(before)
+    } finally {
+      $modelPickerOpen.set(false)
+    }
   })
 
   it('names an out-of-credits turn on its card too: the banner may be off screen', async () => {

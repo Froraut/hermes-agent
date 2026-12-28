@@ -50,6 +50,7 @@ export const ERROR_CODE_KEYS = [
   'content_policy_blocked',
   'format_error',
   'truncated',
+  'repetition_loop',
   'invalid_response',
   'empty_response',
   'loop_error',
@@ -313,6 +314,11 @@ export function parseErrorSurface(value: unknown, errorText?: string): ErrorSurf
     ...toolsMayHaveRunField(raw)
   }
 
+  // Older gateways and saved failed_turn rows used "truncated" for the repetition guard, too.
+  if (parsed.code === 'truncated' && /^Model output entered a repetition loop\b/.test(errorText?.trim() || '')) {
+    return { ...parsed, code: 'repetition_loop', retryable: false }
+  }
+
   return resolveAuthErrorSurface(parsed, errorText) ?? parsed
 }
 
@@ -545,6 +551,7 @@ const CODE_ACTIONS: Partial<Record<ErrorCodeKey, ErrorCardActions>> = {
   SESSION_NOT_OWNED: { primary: 'start_new_session' },
   ssl_cert_verification: { primary: 'open_setup_guide_tls' },
   truncated: { primary: 'continue' },
+  repetition_loop: { primary: 'choose_model' },
   upstream_blocked: { primary: 'switch_provider' },
   agent_init_failed: { primary: 'retry', secondary: 'open_model_settings' },
   SESSION_OWNER_BUSY: { primary: 'retry' },

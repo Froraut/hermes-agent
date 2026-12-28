@@ -56,7 +56,7 @@ from agent.message_sanitization import (
 from agent.reasoning_summaries import (append_streamed_reasoning_detail, redact_reasoning_fields,
     separate_glued_reasoning_blocks, streamed_reasoning_detail_text)
 from agent.local_prompt_progress import prompt_progress, with_prompt_progress
-from agent.repetition_guard import RunawayStreamWatch, is_repetition_dominated
+from agent.repetition_guard import REPETITION_FINAL_HINT, RepetitionRecovery, RunawayStreamWatch, is_repetition_dominated
 from agent.stream_single_writer import claim_stream_writer, stream_writer_is_current, stream_writer_superseded
 from agent.codex_persistent_turn import apply_codex_persistent_turn, iteration_summary_request, request_reasoning
 from agent.codex_responses_adapter import classify_responses_route, downgrade_persistent_reasoning_for_toolless_request
@@ -2657,6 +2657,7 @@ class _StreamingCall(StreamingWaitMonitor):
         self._writer_token = self._attempt_request_client = self._attempt_stream_response = None
         # The route ``api_kwargs`` was assembled for; a retry must not replay it on another one.
         self._request_route = self._live_route()
+        self._answer_only = getattr(agent, "_empty_response_retry_hint", None) == REPETITION_FINAL_HINT
         # Dispatch identity for receipts of this request, captured before any socket opens.
         self._receipt_task = getattr(agent, "_turn_route_task", "") or ""
         # Keep the latest final receipt per attempt (and the probe's reply) until returned or discarded.
@@ -2672,8 +2673,7 @@ class _StreamingCall(StreamingWaitMonitor):
     # ── shared small helpers ────────────────────────────────────────────
 
     def _live_route(self) -> tuple:
-        agent = self.agent
-        return tuple(str(getattr(agent, attr, "") or "") for attr in ("model", "provider", "base_url", "api_mode"))
+        return RepetitionRecovery.current_route(self.agent)
 
     def _route_switched_under_request(self) -> bool:
         """True once ``/model`` (``switch_model``) re-pointed the agent while this request was in
@@ -3156,8 +3156,9 @@ class _StreamingCall(StreamingWaitMonitor):
             response.usage = exit_usage
         carriers.apply(response)
         if runaway:
-            # Cut, not finished: the length path ends the turn on this mark instead of continuing.
+            # Never continue the fragment. Only the original route can supply a fresh answer.
             response._runaway_repetition = True
+            response._runaway_route = self._request_route
         return response
 
     def _log_runaway_cut(self, channel: str) -> None:
@@ -3525,6 +3526,10 @@ class _StreamingCall(StreamingWaitMonitor):
         # poll loop raises InterruptedError).
         if self._request_cancelled["value"]:
             logger.debug("Streaming worker caught %s after request cancellation — exiting without retry.", type(e).__name__)
+            return False
+        if getattr(self, "_answer_only", False):
+            # No reconnect, compatibility retry or non-streaming probe on the one final attempt.
+            self.result["error"] = e
             return False
         e = self._as_lifetime_error(e)  # a cap kill: transient, and its copy names the setting
         _is_timeout = isinstance(e, (_httpx.ReadTimeout, _httpx.ConnectTimeout, _httpx.PoolTimeout, StreamLifetimeExceeded))

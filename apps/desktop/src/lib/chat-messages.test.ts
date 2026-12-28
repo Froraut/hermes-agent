@@ -679,6 +679,39 @@ describe('toChatMessages', () => {
     expect(chatMessageText(messages[2])).toBe('Your request was not processed.')
   })
 
+  it('reopens a legacy repetition loop as one card without a resend notice', () => {
+    const error =
+      'Model output entered a repetition loop and the stream was cut mid-loop; discarding the degenerate response.'
+    const messages = toChatMessages([
+      { role: 'user', content: 'do the thing', timestamp: 1 },
+      {
+        role: 'assistant',
+        content: 'Your request was not processed. Send it again if you still want me to carry it out.',
+        display_kind: 'failed_turn',
+        row_id: 22,
+        display_metadata: {
+          error,
+          error_surface: {
+            code: 'truncated',
+            layer: 'provider',
+            provider: 'custom',
+            retryable: false,
+            tools_may_have_run: true
+          }
+        },
+        timestamp: 2
+      }
+    ])
+
+    expect(messages[1]).toMatchObject({
+      error,
+      errorSurface: { code: 'repetition_loop', retryable: false, toolsMayHaveRun: true },
+      rowId: 22,
+      serverRowSpan: 1
+    })
+    expect(messages.map(message => message.role)).toEqual(['user', 'assistant'])
+  })
+
   it('shows only the notice for a boundary row without a usable error surface', () => {
     const messages = toChatMessages([
       { role: 'user', content: 'do the thing', timestamp: 1 },

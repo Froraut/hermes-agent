@@ -11,6 +11,10 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from dataclasses import dataclass
+from typing import Any
+
+from agent.proxy_bypass import is_loopback_host, split_host_port
 
 # Below this length the check doesn't run: short truncations trivially
 # contain repeated tokens and are legitimately continued.
@@ -27,6 +31,52 @@ _DOMINANCE_RATIO = 0.5
 # loop on the next request and the corruption survives restarts (#112764); the model only needs
 # to know the reply degenerated and was cut off.
 REPETITION_LOOP_INTERRUPTED = "[the reply degenerated into a repetition loop and was interrupted]"
+
+REPETITION_FINAL_HINT = (
+    "[System: Your last draft was discarded because it repeated itself. Give a concise final "
+    "answer now, using only the evidence and tool results already available. Do not call tools "
+    "or repeat actions. State what remains unverified.]"
+)
+
+
+@dataclass
+class RepetitionRecovery:
+    """One fresh, answer-only request per turn. Pin the route that actually produced the loop."""
+
+    route: tuple[str, ...] | None = None
+    sent: bool = False
+    cancelled: bool = False
+
+    def cancel(self, agent: Any) -> None:
+        self.route = None
+        self.sent = False
+        self.cancelled = True
+        agent._empty_response_retry_hint = None
+
+    @property
+    def pending(self) -> bool:
+        return self.route is not None and not self.sent
+
+    @staticmethod
+    def current_route(agent: Any) -> tuple[str, ...]:
+        return tuple(str(getattr(agent, key, "") or "") for key in ("model", "provider", "base_url", "api_mode"))
+
+    def arm(self, agent: Any, response: Any, api_call_count: int) -> bool:
+        route = self.current_route(agent)
+        model, provider, base_url, mode = route
+        if (
+            self.cancelled or self.route is not None or route != getattr(response, "_runaway_route", None)
+            or model != "atomicchat-qwen4-35b-a3b-v6-q5-k-m"
+            or provider not in {"custom", "atomicchat-qwen4-local"}
+            or mode != "chat_completions" or not is_loopback_host(split_host_port(base_url)[0])
+            or agent._interrupt_requested or agent._has_pending_redirect()
+            or api_call_count >= agent.max_iterations or agent.iteration_budget.remaining <= 0
+        ):
+            return False
+        self.route = route
+        agent._empty_response_retry_hint = REPETITION_FINAL_HINT
+        return True
+
 
 # Sampling bounds keep the general path linear in output size with a small,
 # fixed multiplier. A dominant contiguous run necessarily crosses many of

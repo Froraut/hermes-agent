@@ -438,9 +438,12 @@ def _transcribe_local(
         except Exception as exc:
             # CUDA libs can fail at dlopen-on-first-use, AFTER loading: evict the poisoned
             # cached model, reload on CPU and retry once, else every later message fails.
-            if not _looks_like_cuda_lib_error(exc):
+            if isinstance(exc, RuntimeError) and getattr(getattr(model, "model", None), "device", None) == "mps":
+                logger.warning("Whisper MPS decode failed, retrying this clip on CPU int8")
+            elif _looks_like_cuda_lib_error(exc):
+                mark_cuda_unusable(exc)
+            else:
                 raise
-            mark_cuda_unusable(exc)
             model = _replace_cached_model_on_cpu(model_name)
             segments, info = model.transcribe(file_path, **transcribe_kwargs)
             segments = list(segments)

@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, Literal, Optional
 from agent import turn_retry_receipt
 from agent.message_metadata import append_message
 from agent.reasoning_promotion import answer_in_reasoning_capability, is_signed_thinking_block
-from agent.repetition_guard import STOP_PATH_MIN_CHARS, is_runaway_repetition
+from agent.repetition_guard import STOP_PATH_MIN_CHARS, RepetitionRecovery, is_runaway_repetition
 from agent.stream_delivery import publish_held_final_row, settle_handoff_hold
 from agent.turn_failure_copy import stamp_failure
 from agent.turn_empty_response import (
@@ -184,7 +184,7 @@ def finish_text_response(
     _preflight_compression_blocked: Any, codex_ack_continuations: Any,
     truncated_response_parts: Any, length_continue_retries: Any,
     _pending_verification_response: Any, _pending_verification_response_previewed: Any,
-    effective_task_id: Any,
+    effective_task_id: Any, repetition_recovery: RepetitionRecovery | None = None,
 ) -> FinalResponseVerdict:
     """Finish (or defer) a text-only assistant response in the original guard order. Every
     continuation path sets ``final_response = None`` so an acknowledgment never suppresses
@@ -306,6 +306,8 @@ def finish_text_response(
     else:
         _continuation_kind = None
     if _continuation_kind:
+        if repetition_recovery and repetition_recovery.sent:
+            return _verdict("continue")  # no synthetic nudge or incomplete row on the last attempt
         if _continuation_kind == "stall":
             logger.info(
                 "Stall guard: turn ending on trailing continue-"
@@ -362,7 +364,7 @@ def finish_text_response(
         agent._cleanup_task_resources(effective_task_id)
         agent._persist_session(messages, conversation_history)
         return _verdict("return", stamp_failure(
-            partial_result(messages, api_call_count, user_response, error), "truncated", True,
+            partial_result(messages, api_call_count, user_response, error), "repetition_loop", False,
         ))
 
     final_msg = agent._build_assistant_message(assistant_message, finish_reason)

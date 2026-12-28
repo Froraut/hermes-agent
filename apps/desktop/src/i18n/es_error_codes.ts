@@ -20,6 +20,10 @@ export const esErrorCodes: Partial<ThreadCopy['errorCodes']> = {
     title: 'La clave de API de este chat cambió',
     body: 'Este chat se inició con una clave de API que desde entonces cambió o se eliminó, así que tu mensaje no se envió. Un chat abierto nunca cambia por sí solo a otra clave. Usa «Iniciar sesión nueva» para usar tu clave actual.'
   },
+  repetition_loop: {
+    title: 'El modelo se quedó repitiendo lo mismo',
+    body: 'Hermes detuvo la respuesta. Revisa qué acciones ya se realizaron y elige otro modelo.'
+  },
   local_runtime_unavailable: {
     title: 'No se puede acceder al servidor de modelos local',
     body: 'El servidor de modelos local aún no está en ejecución: puede que todavía se esté iniciando. Reintenta en un momento o cambia a otro modelo.',

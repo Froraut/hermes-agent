@@ -125,6 +125,7 @@ describe('error copy never names a hidden Retry', () => {
     'provider_policy_blocked',
     'model_not_found',
     'format_error',
+    'repetition_loop',
     'ssl_cert_verification',
     'context_overflow',
     'interpreter_shutdown',
@@ -407,6 +408,14 @@ describe('error card actions: one main action, at most one second option', () =>
       primary: 'retry_at_reset',
       secondary: 'retry'
     })
+  })
+
+  it('continues a genuine truncation even when retrying the original prompt is unsafe', () => {
+    const surface = parseErrorSurface(
+      { code: 'truncated', layer: 'provider', retryable: false, tools_may_have_run: true },
+      'The reply reached its output limit.'
+    )
+    expect(errorCardActions(surface)).toEqual({ primary: 'continue' })
   })
 
   it('a stuck tool loop retries or starts over', () => {

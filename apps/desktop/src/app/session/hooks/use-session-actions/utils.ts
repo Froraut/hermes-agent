@@ -908,7 +908,7 @@ export function appendLiveSessionProjection(messages: ChatMessage[], projection:
   // the terminal frame may have been lost to a disconnect) — surface the
   // failure on the projected row instead of rendering the partial as healthy.
   const inflightError = projection.inflight?.error?.trim() ?? ''
-  const inflightErrorSurface = parseErrorSurface(projection.inflight?.error_surface)
+  const inflightErrorSurface = parseErrorSurface(projection.inflight?.error_surface, inflightError)
   const queuedUser = projection.queued?.user?.trim() ?? ''
 
   if (

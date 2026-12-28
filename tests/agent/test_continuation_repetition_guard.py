@@ -81,6 +81,7 @@ class TestContinuationRepetitionGuard:
 
         assert result["completed"] is False
         assert result["partial"] is True
+        assert (result["failure_reason"], result["failure_retryable"]) == ("repetition_loop", False)
         assert echo not in (result["final_response"] or "")
         # The pathological fragment must NOT be appended to the history.
         assert not any(
@@ -117,7 +118,7 @@ class TestContinuationRepetitionGuard:
             return
         assert result["completed"] is False
         assert result["partial"] is True
-        assert (result["failure_reason"], result["failure_retryable"]) == ("truncated", True)
+        assert (result["failure_reason"], result["failure_retryable"]) == ("repetition_loop", False)
         assert "Repetition" in (result["final_response"] or "")
         assert not any(
             isinstance(m, dict) and m.get("content") == echo

@@ -89,6 +89,10 @@ export const enErrorCodes: ThreadCopy['errorCodes'] = {
     body: provider =>
       `${provider} couldn't accept how this conversation is structured. Switch provider, or start a new chat if it keeps happening.`
   },
+  repetition_loop: {
+    title: 'Model got stuck repeating',
+    body: 'Hermes stopped the reply. Check which actions already ran, then choose a different model.'
+  },
   truncated: {
     title: 'The reply was cut short',
     body: (_provider, model) =>

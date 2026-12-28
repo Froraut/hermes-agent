@@ -225,6 +225,7 @@ export const zhHantChat = {
     couldNotPreview: label => `無法預覽 ${label}`,
     removeAttachment: label => `移除 ${label}`,
     dictating: '聽寫中',
+    preparingSpeech: '正在準備語音辨識',
     preparingAudio: '正在準備音訊',
     speakingResponse: '正在朗讀回覆',
     readingAloud: '朗讀中',

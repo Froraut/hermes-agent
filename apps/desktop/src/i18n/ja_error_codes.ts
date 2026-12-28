@@ -52,6 +52,10 @@ export const jaErrorCodes: Partial<ThreadCopy['errorCodes']> = {
     body: (provider, model) =>
       `${provider} はお使いのアカウントで ${model || 'このモデル'} を提供していません。別のモデルを選んでください。`
   },
+  repetition_loop: {
+    title: 'モデルが同じ内容を繰り返しました',
+    body: 'Hermes が応答を停止しました。実行済みの操作を確認してから、別のモデルを選んでください。'
+  },
   truncated: {
     title: '返信が途中で切れました',
     body: (_provider, model) =>

@@ -24,6 +24,7 @@ from agent.message_sanitization import _repair_tool_call_arguments, _sanitize_su
 from agent.model_metadata import MINIMUM_CONTEXT_LENGTH, _estimate_tools_tokens_rough
 from agent.process_bootstrap import _install_safe_stdio
 from agent.prompt_builder import RUNTIME_ENVIRONMENT_END, RUNTIME_ENVIRONMENT_HEADING
+from agent.prompt_cache_lifecycle.miss import sent_body
 from agent.prompt_refresh import rebuild_for_refresh, requested_epoch, stamp_prompt_epoch, stored_prompt_refresh_epoch
 from agent.prompt_caching import (
     build_prompt_cache_plan,
@@ -31,7 +32,7 @@ from agent.prompt_caching import (
     strip_anthropic_cache_control,
     strip_anthropic_tool_cache_control,
 )
-from agent.repetition_guard import REPETITION_LOOP_INTERRUPTED, is_runaway_repetition
+from agent.repetition_guard import REPETITION_LOOP_INTERRUPTED, RepetitionRecovery, is_runaway_repetition
 from agent.runtime_cwd import resolve_agent_cwd
 from agent.surface_switch import (
     identity_line_value, note_inert_pinned_tools, runtime_host_value, stage_surface_switch_note,
@@ -60,6 +61,7 @@ from agent.turn_request_assembly import assemble_api_request
 from agent.turn_response_check import check_api_response
 from agent.turn_response_intake import normalize_model_response
 from agent.turn_tool_round import run_tool_round
+from agent.turn_truncation import repetition_recovery_failed
 from hermes_logging import set_session_context
 from tools.skill_provenance import set_current_write_origin
 from agent.turn_surface_tools import request_tools
@@ -1481,6 +1483,7 @@ class _LoopState:
     interrupted: bool = False
     failed: bool = False
     codex_ack_continuations: int = 0
+    repetition_recovery: RepetitionRecovery = field(default_factory=RepetitionRecovery)
     length_continue_retries: int = 0
     # Backstop for the refunding restarts (redirect / rebuilt-for-fallback). Unlike
     # ``retry_count`` (rebound to 0 each iteration) this survives across iterations until a
@@ -1585,9 +1588,17 @@ def _run_api_retry_loop(agent, s: _LoopState) -> Optional[dict[str, Any]]:
             return None
         try:
             _run_phase(build_api_request, agent, s)
+            if s.repetition_recovery.pending:
+                body = sent_body(s.api_kwargs)
+                if (s.repetition_recovery.route != RepetitionRecovery.current_route(agent)
+                        or body.get("model") != agent.model or body.get("tool_choice") != "none"):
+                    return repetition_recovery_failed(agent, s)
+                s.repetition_recovery.sent = True
             if _run_phase(perform_api_call, agent, s).action == "break":
                 return None
             _rc = _run_phase(check_api_response, agent, s)
+            if _rc.action == "repetition_failed":
+                return repetition_recovery_failed(agent, s)
             if _rc.action == "return":
                 return _rc.result
             if _rc.action == "break":
@@ -1598,6 +1609,9 @@ def _run_api_retry_loop(agent, s: _LoopState) -> Optional[dict[str, Any]]:
             if _run_phase(handle_api_interrupt, agent, s).action == "break":
                 return None
         except Exception as api_error:
+            if s.repetition_recovery.route is not None:
+                logger.warning("Final answer after repetition failed (%s)", type(api_error).__name__)
+                return repetition_recovery_failed(agent, s)
             _ae = _run_phase(handle_api_error, agent, s, api_error=api_error)
             if _ae.action == "return":
                 return _ae.result
@@ -1747,7 +1761,10 @@ def _run_conversation_turn(
     _prelude_action, _prelude_result = play_prelude(agent, s, prelude)
     if _prelude_action == "return":
         return _prelude_result
-    while _prelude_action != "break" and allows_another_model_call(agent, s.api_call_count):
+    while (_prelude_action != "break" and not s.repetition_recovery.sent
+           and allows_another_model_call(agent, s.api_call_count)):
+        if s.repetition_recovery.pending and agent._has_pending_redirect():
+            s.repetition_recovery.cancel(agent)
         if _run_phase(begin_iteration, agent, s).action == "break":
             break
         _run_phase(prepare_iteration, agent, s)
@@ -1770,6 +1787,12 @@ def _run_conversation_turn(
         if early_result is not None:
             return early_result
 
+        if s.repetition_recovery.pending:
+            continue
+        if s.repetition_recovery.sent and s._retry.restart_with_redirected_messages:
+            # A user correction supersedes the request. Preserve the ordinary
+            # redirect flow without rearming automatic recovery for this turn.
+            s.repetition_recovery.cancel(agent)
         _rs = _run_phase(apply_retry_restarts, agent, s)
         if _rs.action == "break":
             break
@@ -1782,6 +1805,9 @@ def _run_conversation_turn(
                 return _ri.result
             if _ri.action == "continue":
                 continue
+            # The post-response hook can alter the normalized message.
+            if s.repetition_recovery.sent and s.assistant_message.tool_calls:
+                return repetition_recovery_failed(agent, s)
             _v = _run_phase(
                 run_tool_round if s.assistant_message.tool_calls else finish_text_response, agent, s
             )
@@ -1795,6 +1821,10 @@ def _run_conversation_turn(
             if _run_phase(handle_outer_loop_error, agent, s, e=e).action == "break":
                 break
 
+    # A stop gate or a stalled answer asked for another iteration. Do not let
+    # the iteration-limit summary send a second recovery request either.
+    if s.repetition_recovery.sent and not s.interrupted and s._turn_exit_reason == "unknown":
+        return repetition_recovery_failed(agent, s)
     result = _finalize_from_state(agent, s)
     if s._compression_timeout_exhausted:
         # Reuse the gateway's context-recovery contract: transcript stays intact while

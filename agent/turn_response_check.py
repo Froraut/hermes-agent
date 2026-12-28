@@ -24,6 +24,7 @@ from agent.provider_outage_budget import note_model_response
 from agent.transports.chat_completions import is_metered_empty_completion
 from agent.turn_api_call import stop_thinking_spinner
 from agent.turn_failure_copy import invalid_response_failure_reason, provider_label_for, site_copy, stamp_failure
+from agent.repetition_guard import RepetitionRecovery
 from agent.turn_retry_state import RouteAttemptTally
 from agent.turn_truncation import handle_content_policy_refusal, recover_from_truncation
 from agent.turn_usage import record_response_usage
@@ -34,7 +35,8 @@ logger = logging.getLogger("agent.conversation_loop")
 @dataclass
 class ResponseCheckVerdict:
     """``action``: ``"break"`` (leave the retry loop — success, or a fallback/refusal restart
-    armed on ``_retry``), ``"continue"`` (retry the API call) or ``"return"`` (``result`` is
+    armed on ``_retry``), ``"continue"`` (retry the API call), ``"repetition_failed"``
+    (answer-only recovery failed) or ``"return"`` (``result`` is
     the turn's result dict). The other fields are the retry-loop locals rebound."""
 
     action: str
@@ -137,6 +139,7 @@ def check_api_response(
     api_request_id: Any, api_start_time: Any, effective_task_id: Any, turn_id: Any,
     _preflight_compression_blocked: Any, _last_preflight_pressure: Any,
     route_attempts: Optional[RouteAttemptTally] = None,
+    repetition_recovery: RepetitionRecovery | None = None,
 ) -> ResponseCheckVerdict:
     """Verify ``response`` in the original order. The retry buffer is NOT cleared on success
     (bytes back != usable content); ``_preflight_compression_blocked``/``_last_preflight_pressure``
@@ -190,6 +193,8 @@ def check_api_response(
                 api_duration=api_duration, compression_attempts=compression_attempts,
                 max_compression_attempts=max_compression_attempts, accepted=False,
             )
+        if repetition_recovery and repetition_recovery.sent:
+            return _verdict("repetition_failed")
         _iv = retry_invalid_response(
             agent, response=response, error_details=error_details, _retry=_retry,
             thinking_spinner=thinking_spinner, messages=messages, api_messages=api_messages,
@@ -229,13 +234,24 @@ def check_api_response(
     # the session) yet were billed like any other: book them in the ledger now. Their output is
     # dropped or reworked, so they never feed the compressor or the context anchor.
     # A blank stop goes to the empty-response retry/terminal path: same, ledger only.
-    _ledger_only = finish_reason in ("content_filter", "length") or _blank_stop
+    reject_final = False
+    if repetition_recovery and repetition_recovery.sent:
+        # Enforce locally even if the endpoint ignored tool_choice="none".
+        reply = agent._get_transport().normalize_response(response)
+        reject_final = (
+            finish_reason != "stop" or bool(reply.tool_calls)
+            or not agent._has_content_after_think_block(reply.content or "")
+        )
+    _ledger_only = finish_reason in ("content_filter", "length") or _blank_stop or reject_final
     if _ledger_only:
         record_response_usage(
             agent, response, messages=messages, api_call_count=api_call_count,
             api_duration=api_duration, compression_attempts=compression_attempts,
             max_compression_attempts=max_compression_attempts, accepted=False,
         )
+
+    if reject_final:
+        return _verdict("repetition_failed")
 
     # HTTP-200 refusals are deterministic: one fallback try, else return the refusal.
     if finish_reason == "content_filter":
@@ -267,7 +283,7 @@ def check_api_response(
             length_continue_retries=length_continue_retries,
             truncated_response_parts=truncated_response_parts,
             truncated_tool_call_retries=truncated_tool_call_retries, retry_count=retry_count,
-            compression_attempts=compression_attempts,
+            compression_attempts=compression_attempts, repetition_recovery=repetition_recovery,
         )
         messages = _tv.messages
         length_continue_retries = _tv.length_continue_retries
