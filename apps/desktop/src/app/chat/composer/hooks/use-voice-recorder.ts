@@ -65,6 +65,7 @@ export function useVoiceRecorder({
   const ownerRef = useRef({ connectionId: ownerConnectionId, profile: ownerProfile })
   ownerRef.current = { connectionId: ownerConnectionId, profile: ownerProfile }
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>('idle')
+  const [preparingSpeech, setPreparingSpeech] = useState(false)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [partial, setPartial] = useState('')
   const startedAtRef = useRef(0)
@@ -168,6 +169,7 @@ export function useVoiceRecorder({
       return
     }
 
+    setPreparingSpeech(true)
     setVoiceStatus('transcribing')
 
     try {
@@ -181,6 +183,7 @@ export function useVoiceRecorder({
         return
       }
 
+      setPreparingSpeech(false)
       const transcript =
         (await liveTranscript(dictation)) ?? (await onTranscribeAudio(result.audio, dictation.owner)).trim()
 
@@ -420,6 +423,7 @@ export function useVoiceRecorder({
     elapsedSeconds,
     levelStore,
     partial,
+    preparingSpeech: voiceStatus === 'transcribing' && preparingSpeech,
     status: voiceStatus
   }
 

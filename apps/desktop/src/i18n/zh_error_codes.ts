@@ -36,6 +36,10 @@ export const zhErrorCodes: Partial<ThreadCopy['errorCodes']> = {
     title: (_provider, model) => `${model || '此模型'} 不可用`,
     body: (provider, model) => `${provider} 未在你的账户上提供 ${model || '此模型'}。请选择其他模型。`
   },
+  repetition_loop: {
+    title: '模型陷入重复循环',
+    body: 'Hermes 已停止生成回复。请检查已执行的操作，然后选择其他模型。'
+  },
   truncated: {
     title: '回复被截断',
     body: (_provider, model) => `${model || '模型'} 的回复在完成前中断了。点击“继续”从中断处接着生成。`

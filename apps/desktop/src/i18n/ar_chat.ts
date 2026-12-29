@@ -210,6 +210,7 @@ export const arChat = {
     couldNotPreview: label => `تعذرت معاينة ${label}`,
     removeAttachment: label => `إزالة ${label}`,
     dictating: 'جار الإملاء',
+    preparingSpeech: 'جارٍ تجهيز التعرّف على الكلام',
     preparingAudio: 'جار تجهيز الصوت',
     speakingResponse: 'جار قراءة الرد',
     readingAloud: 'جار القراءة بصوت عال',

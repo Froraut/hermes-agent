@@ -169,11 +169,19 @@ describe('PortalDictationStrip', () => {
     const recording = names()
 
     expect(recording).toHaveLength(3)
+    view.rerender(
+      <PortalDictationStrip
+        activity={{ elapsedSeconds: 3, levelStore, preparingSpeech: true, status: 'transcribing' }}
+        {...props}
+      />
+    )
+    expect(screen.getByText('Preparing speech recognition')).toBeTruthy()
 
     view.rerender(
       <PortalDictationStrip activity={{ elapsedSeconds: 3, levelStore, status: 'transcribing' }} {...props} />
     )
 
+    expect(screen.getByText('Transcribing')).toBeTruthy()
     expect(names()).toEqual(recording)
     expect(screen.getAllByRole('button').every(button => (button as HTMLButtonElement).disabled)).toBe(true)
     expect(screen.getByText('0:03')).toBeTruthy()

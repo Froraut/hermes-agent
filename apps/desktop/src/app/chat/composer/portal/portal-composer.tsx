@@ -45,7 +45,7 @@ function DictationFeedback({ dictation }: Pick<PortalComposerProps, 'dictation'>
         {pending && (
           <>
             <Loader2 aria-hidden className={cn('animate-spin', iconSize.sm)} />
-            {t.composer.transcribing}
+            {activity.preparingSpeech ? t.composer.preparingSpeech : t.composer.transcribing}
           </>
         )}
       </div>

@@ -100,5 +100,7 @@ export interface VoiceActivityState {
   levelStore: ReadableAtom<number>
   /** Live STT text so far (stt.streaming); '' when none. */
   partial?: string
+  /** The clip is ready but the recognizer is still starting. */
+  preparingSpeech?: boolean
   status: VoiceStatus
 }

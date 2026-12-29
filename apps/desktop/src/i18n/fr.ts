@@ -4417,6 +4417,7 @@ export const frOverrides = {
     couldNotPreview: label => `Impossible d'apercevoir ${label}`,
     removeAttachment: label => `Supprimer ${label}`,
     dictating: 'Dictée',
+    preparingSpeech: 'Préparation de la reconnaissance vocale',
     preparingAudio: "Préparation de l'audio",
     speakingResponse: 'Lecture de la réponse',
     readingAloud: 'Lecture à haute voix',

@@ -262,6 +262,16 @@ def _load_local_whisper_model(model_name: str, device: str = "auto", compute_typ
         # multiple Intel OpenMP runtimes are loaded — set before the import.
         os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
     if force_cpu:
+        # Explicit MPS avoids native device auto-detection. Keep Rosetta and the
+        # default path on CPU even when the installed wheel advertises Metal.
+        if device == "mps" and platform.machine().lower() in {"arm64", "aarch64"}:
+            try:
+                model = _create_whisper_model(model_name, device="mps", compute_type=compute_type)
+            except (ValueError, RuntimeError, NotImplementedError) as exc:
+                logger.warning("Whisper MPS initialization failed (%s), using CPU int8", type(exc).__name__)
+            else:
+                logger.info("Loaded local Whisper on Apple Metal (MPS)")
+                return model
         logger.info("Apple Silicon/Rosetta detected — loading faster-whisper on CPU "
                     "(int8) to avoid native device autodetection crashes")
         return _create_whisper_model(model_name, device="cpu", compute_type="int8")

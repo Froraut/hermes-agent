@@ -4410,6 +4410,7 @@ export const deOverrides = {
     couldNotPreview: label => `Vorschau von ${label} fehlgeschlagen`,
     removeAttachment: label => `${label} entfernen`,
     dictating: 'Diktiert',
+    preparingSpeech: 'Spracherkennung wird vorbereitet',
     preparingAudio: 'Bereitet Audio vor',
     speakingResponse: 'Spricht Antwort',
     readingAloud: 'Liest vor',

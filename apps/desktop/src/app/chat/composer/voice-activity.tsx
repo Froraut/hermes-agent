@@ -175,7 +175,8 @@ export function VoiceActivity({ state }: { state: VoiceActivityState }) {
   }
 
   const recording = state.status === 'recording'
-  const title = recording ? t.composer.dictating : t.composer.transcribing
+  const pending = state.preparingSpeech ? t.composer.preparingSpeech : t.composer.transcribing
+  const title = recording ? t.composer.dictating : pending
 
   // Rows are one icon tall (leading-5 = size-5) and the pane pads them back to
   // the h-8 it had as a single line, so the status-only pane keeps its size.

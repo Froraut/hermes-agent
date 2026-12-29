@@ -81,3 +81,37 @@ def test_missing_cuda_libs_fall_back_to_cpu_once_per_process(no_cuda_host, wav, 
     assert [d for d in attempts if d != "cpu"] == ["auto"]  # CUDA tried once, then remembered
     fallback_logs = [r for r in caplog.records if "cublas64_12.dll" in r.getMessage()]
     assert len(fallback_logs) == 1
+
+
+@pytest.mark.platforms("macos")
+@pytest.mark.parametrize("fail_at", ["none", "load", "decode"])
+def test_explicit_mps_on_native_apple_silicon_preserves_cpu_fallback(wav, monkeypatch, fail_at):
+    import platform
+    if platform.machine().lower() not in {"arm64", "aarch64"}:
+        pytest.skip("Requires a native Apple Silicon interpreter")
+    attempts = []
+
+    class Recognizer:
+        def __init__(self, name, device, compute_type, **kwargs):
+            attempts.append((device, compute_type))
+            self.model = SimpleNamespace(device=device)
+            if device == "mps" and fail_at == "load":
+                raise ValueError("unsupported device mps")
+
+        def transcribe(self, path, **kwargs):
+            def segments():
+                if self.model.device == "mps" and fail_at == "decode":
+                    raise RuntimeError("Metal operation failed")
+                yield SimpleNamespace(text=self.model.device, no_speech_prob=0.0, avg_logprob=-0.1)
+            return segments(), SimpleNamespace(language="en", duration=1.0)
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=Recognizer))
+    monkeypatch.setattr(tr, "_HAS_FASTER_WHISPER", True)
+    monkeypatch.setattr(tr, "_local_model", None)
+    monkeypatch.setattr(tr, "_local_model_name", None)
+    monkeypatch.setattr(tr, "_load_stt_config", lambda: {"local": {"device": "mps", "compute_type": "float16"}})
+    for _ in range(2):
+        result = tr._transcribe_local(wav, "large-v3-turbo")
+        assert result["success"]
+        assert result["transcript"] == ("mps" if fail_at == "none" else "cpu")
+    assert attempts == [("mps", "float16")] + ([] if fail_at == "none" else [("cpu", "int8")])

@@ -3375,6 +3375,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     couldNotPreview: (label: string) => string
     removeAttachment: (label: string) => string
     dictating: string
+    preparingSpeech: string
     preparingAudio: string
     speakingResponse: string
     readingAloud: string

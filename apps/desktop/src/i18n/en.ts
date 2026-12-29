@@ -3873,6 +3873,7 @@ export const en: Translations = {
     couldNotPreview: label => `Could not preview ${label}`,
     removeAttachment: label => `Remove ${label}`,
     dictating: 'Dictating',
+    preparingSpeech: 'Preparing speech recognition',
     preparingAudio: 'Preparing audio',
     speakingResponse: 'Speaking response',
     readingAloud: 'Reading aloud',
