@@ -58,6 +58,42 @@ def test_exact_tool_image_roundtrip_delta_and_cache_loss():
     assert decode_request(complete.data, remote, "route", 2**20).body == followup_body
 
 
+def history_payload():
+    messages = [{"role": "system", "content": "prefix"}]
+    messages.extend({"role": "user", "content": f"message {i:03d} " * 800} for i in range(24))
+    return json.dumps({"messages": messages}).encode()
+
+
+@pytest.mark.parametrize("body", [
+    history_payload(),
+    json.dumps({"messages": [
+        {"role": "system", "content": "prefix"},
+        {"role": "user", "content": "data:image/webp;base64," + "abcdefg" * 25000},
+    ]}).encode(),
+], ids=["many_messages", "single_attachment"])
+def test_shifted_prefix_reuses_unchanged_history(body):
+    local = ChunkCache(2**20, 60)
+    remote = ChunkCache(2**20, 60)
+    initial = encode_request("POST", "/v1/chat/completions", AUTH, body, local, "route")
+    assert decode_request(initial.data, remote, "route", 2**20).body == body
+    local.put_many("route", initial.chunks)
+
+    shifted = body.replace(b"prefix", b"prefix!")
+    delta = encode_request("POST", "/v1/chat/completions", AUTH, shifted, local, "route")
+    assert decode_request(delta.data, remote, "route", 2**20).body == shifted
+    sent = json.loads(gzip.decompress(delta.data))["chunks"]
+    assert sum(len(delta.chunks[digest]) for digest in sent) < len(shifted) // 10
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_history_at_body_limit_fits_v1_reference_budget(full):
+    body = history_payload()
+    encoded = encode_request("POST", "/v1/chat/completions", AUTH, body,
+                             ChunkCache(2**20, 60), "route", full=full, max_body_bytes=len(body))
+    decoded = decode_request(encoded.data, ChunkCache(2**20, 60), "route", len(body))
+    assert decoded.body == body
+
+
 def test_branch_and_authorization_route_isolation():
     cache = ChunkCache(2**20, 60)
     initial = encode_request("POST", "/v1/chat/completions", AUTH, payload(), cache, "owner-a")

@@ -131,10 +131,31 @@ class ChunkCache:
             self._prune(now)
 
 
+def _body_parts(body: bytes, max_body_bytes: int) -> list[bytes]:
+    """Re-align on message boundaries after an edit shifts the remaining history."""
+    size = 16384
+    if len(body) <= size:
+        return [body] if body else []
+    marker = b'"role"'
+    offsets = [0]
+    while offsets[-1] < len(body):
+        start = offsets[-1]
+        end = min(start + size, len(body))
+        # Prefer the last marker that fits, even if it straddles the cut.
+        # It is only a boundary hint. No parsing or rewriting of user data.
+        anchor = body.rfind(marker, start + 1, end + len(marker))
+        offsets.append(anchor if anchor >= 0 else end)
+        # v1 receivers cap the reference count independently of the byte limit.
+        if len(offsets) - 1 > max_body_bytes // size + 1:
+            return [body[start:start + size] for start in range(0, len(body), size)]
+    return [body[start:end] for start, end in zip(offsets, offsets[1:])]
+
+
 def encode_request(method: str, path: str, headers: list[tuple[str, str]], body: bytes,
-                   cache: ChunkCache, namespace: str, *, full: bool = False) -> EncodedRequest:
+                   cache: ChunkCache, namespace: str, *, full: bool = False,
+                   max_body_bytes: int = BridgeConfig.max_body_bytes) -> EncodedRequest:
     """Chunk original bytes so numerical spelling, whitespace and Unicode survive."""
-    parts = [body[start:start + 16384] for start in range(0, len(body), 16384)]
+    parts = _body_parts(body, max_body_bytes)
     digests = [hashlib.sha256(part).hexdigest() for part in parts]
     chunks = dict(zip(digests, parts))
     available = cache.get_many(namespace, list(chunks)) if not full else [None] * len(chunks)
@@ -142,7 +163,8 @@ def encode_request(method: str, path: str, headers: list[tuple[str, str]], body:
                    for (digest, part), known in zip(chunks.items(), available) if known is None}
     envelope = {"version": 1, "method": method, "path": path, "headers": headers,
                 "body_chunks": digests, "chunks": transmitted, "body_bytes": len(body)}
-    data = gzip.compress(json.dumps(envelope, separators=(",", ":")).encode(), mtime=0)
+    payload = json.dumps(envelope, separators=(",", ":")).encode()
+    data = gzip.compress(payload, compresslevel=3 if len(payload) >= 16384 else 9, mtime=0)
     hits = sum(digest not in transmitted for digest in digests)
     return EncodedRequest(data, chunks, hits, len(parts))
 
@@ -448,7 +470,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
     def _local(self, body: bytes, auth: str) -> int:
         headers = list(self.headers.items())
         namespace = _namespace(auth, self._bridge_server.config.upstream, "", "")
-        encoded = encode_request(self.command, self.path, headers, body, self._bridge_server.cache, namespace)
+        max_body_bytes = self._bridge_server.config.max_body_bytes
+        encoded = encode_request(self.command, self.path, headers, body, self._bridge_server.cache,
+                                 namespace, max_body_bytes=max_body_bytes)
         outer_headers = [("Authorization", auth), ("Content-Type", "application/json"),
                          ("Content-Encoding", "gzip")]
         opened = self._open("POST", PROTOCOL_PATH, outer_headers, encoded.data)
@@ -463,7 +487,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
             watcher.join(timeout=1)
             self._bridge_server.metrics.add(cache_miss_retries=1)
             encoded_full = encode_request(self.command, self.path, headers, body,
-                                          self._bridge_server.cache, namespace, full=True)
+                                          self._bridge_server.cache, namespace, full=True,
+                                          max_body_bytes=max_body_bytes)
             wire_bytes += len(encoded_full.data)
             opened = self._open("POST", PROTOCOL_PATH, outer_headers, encoded_full.data)
         self._bridge_server.cache.put_many(namespace, encoded.chunks)
