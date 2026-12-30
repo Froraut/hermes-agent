@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Prefer the existing LAN SSH alias, then exec one supervised SSH tunnel.
+
+Example:
+    preferred_ssh_tunnel.py --local-forward 127.0.0.1:39803:127.0.0.1:39796
+
+The LaunchAgent remains responsible for restarting disconnected tunnels. Route
+selection happens once per launch; this script never sends or retries inference.
+"""
+
+import argparse
+import ipaddress
+import os
+import re
+import subprocess
+import sys
+
+
+SSH = "/usr/bin/ssh"
+PREFERRED_ALIAS = "alex-pc-lan"
+FALLBACK_ALIAS = "desktop-repof1h"
+PROBE_TIMEOUT_SECONDS = 4.0
+COMMON_OPTIONS = [
+    "-T",
+    "-o", "BatchMode=yes",
+    "-o", "StrictHostKeyChecking=yes",
+    "-o", "ConnectionAttempts=1",
+    "-o", "ControlMaster=no",
+    "-o", "ControlPath=none",
+]
+FORWARD_PATTERN = re.compile(
+    r"(?P<bind>\[[^\[\]\s]+\]|[^:\[\]\s]+):"
+    r"(?P<local_port>[0-9]+):"
+    r"(?P<host>\[[^\[\]\s]+\]|[^:\[\]\s]+):"
+    r"(?P<remote_port>[0-9]+)"
+)
+
+
+def loopback_forward(value):
+    """Accept only explicit numeric loopback binds and TCP forward syntax."""
+    match = FORWARD_PATTERN.fullmatch(value)
+    if match is None:
+        raise argparse.ArgumentTypeError(
+            "use loopback_address:local_port:destination:destination_port"
+        )
+    try:
+        bind = ipaddress.ip_address(match["bind"].strip("[]"))
+    except ValueError:
+        raise argparse.ArgumentTypeError("bind must be a numeric loopback address") from None
+    if not bind.is_loopback:
+        raise argparse.ArgumentTypeError("bind must be a numeric loopback address")
+    for field in ("local_port", "remote_port"):
+        if not 1 <= int(match[field]) <= 65535:
+            raise argparse.ArgumentTypeError("forward ports must be between 1 and 65535")
+    return value
+
+
+def select_route():
+    """Perform one bounded authenticated LAN check without printing diagnostics."""
+    command = [
+        SSH,
+        *COMMON_OPTIONS,
+        "-o", "ConnectTimeout=2",
+        "-o", "ClearAllForwardings=yes",
+        PREFERRED_ALIAS,
+        "exit",
+    ]
+    try:
+        result = subprocess.run(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=PROBE_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return FALLBACK_ALIAS
+    return PREFERRED_ALIAS if result.returncode == 0 else FALLBACK_ALIAS
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--local-forward", "-L", action="append", type=loopback_forward, default=[],
+        metavar="LOOPBACK:PORT:DESTINATION:PORT",
+        help="TCP forward with an explicit numeric loopback bind; repeatable",
+    )
+    parser.add_argument(
+        "--check-only", action="store_true",
+        help="print only the selected SSH alias, without opening a tunnel",
+    )
+    args = parser.parse_args(argv)
+    if not args.check_only and not args.local_forward:
+        parser.error("at least one --local-forward is required")
+
+    route = select_route()
+    if args.check_only:
+        print(route)
+        return 0
+
+    command = [
+        SSH,
+        "-N",
+        *COMMON_OPTIONS,
+        "-o", "ConnectTimeout=10",
+        "-o", "ExitOnForwardFailure=yes",
+        "-o", "ServerAliveInterval=5",
+        "-o", "ServerAliveCountMax=2",
+        "-o", "GatewayPorts=no",
+    ]
+    for forward in args.local_forward:
+        command.extend(["-L", forward])
+    command.append(route)
+    os.execv(SSH, command)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
