@@ -20,6 +20,7 @@ from contextlib import suppress
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from agent.model_metadata_auth import ProbeAuth
@@ -639,13 +640,17 @@ def _guess_mime(path: Path, raw: Optional[bytes] = None) -> str:
 
 def _accepted_mimes() -> frozenset:
     """Provider-accepted MIME set for the current main runtime. The managed local
-    server decodes fewer formats (no WebP — and a WebP part fails SILENTLY: the model
-    confabulates a description), so its narrower set transcodes those here."""
+    server and local custom servers may decode fewer formats than cloud providers;
+    llama.cpp rejects WebP with HTTP 400 on a custom loopback route."""
     try:
         from agent.auxiliary_client import _runtime_main_value
+        from agent.proxy_bypass import is_loopback_host
         from hermes_cli.local_runtime.capabilities import ACCEPTED_IMAGE_MIMES, is_managed_provider
 
-        if is_managed_provider(str(_runtime_main_value("provider") or ""), str(_runtime_main_value("base_url") or "")):
+        provider = str(_runtime_main_value("provider") or "").strip().lower()
+        base_url = str(_runtime_main_value("base_url") or "")
+        if (is_managed_provider(provider, base_url)
+                or provider == "custom" and is_loopback_host(urlsplit(base_url).hostname)):
             return ACCEPTED_IMAGE_MIMES
     except Exception:
         pass

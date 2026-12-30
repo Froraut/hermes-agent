@@ -360,6 +360,19 @@ class TestFormatCompatibility:
             f"BMP must be transcoded to PNG for cross-provider compatibility, got: {url[:60]}"
         )
 
+    def test_webp_transcoded_for_custom_loopback_server(self, tmp_path: Path):
+        Image = pytest.importorskip("PIL.Image")
+        from agent.image_routing import _file_to_data_url
+
+        path = tmp_path / "tool.webp"
+        Image.new("RGB", (4, 4), (255, 0, 0)).save(path, format="WEBP")
+        runtime = {"provider": "custom", "base_url": "http://127.0.0.1:39792/v1"}
+        with patch("agent.auxiliary_client._runtime_main_value", side_effect=runtime.get):
+            url = _file_to_data_url(path)
+
+        assert url is not None
+        assert url.startswith("data:image/png;base64,")
+
 
     def test_png_passes_through_no_transcode(self, tmp_path: Path):
         """Universal-safe formats must NOT be re-encoded — preserves bytes."""
