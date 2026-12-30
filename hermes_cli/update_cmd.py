@@ -768,6 +768,49 @@ def _resume_paused_gateways_at_exit(token: dict | None, request: dict | None) ->
                      f"Windows gateway recovery failed: {exc}")
 
 
+def _apply_required_local_patches_before_completion(request: dict) -> None:
+    """Restore mandatory local fixes before the new completion can resume gateways.
+
+    This function is loaded before the checkout swap. The persistent patch engine
+    restores this hook too; a hook only in the fresh completion would be stashed.
+    """
+    source = Path(request["source"]).resolve()
+    script = source.parent / "local-patches" / "apply-local-patches.py"
+    if not (script.parent / "hermes-required-update-order.patch").exists():
+        return  # opt-in: ordinary Hermes installs have no local patch requirement
+    reason = None
+    try:
+        env = dict(os.environ, LOCAL_PATCHES_HERMES_HOME=str(source.parent))
+        result = subprocess.run(
+            [sys.executable, str(script), "--required-for-update"], cwd=source,
+            env=env, timeout=240, check=False)
+        if result.returncode:
+            reason = f"required local patch verification exited {result.returncode}"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        reason = f"required local patch verification could not finish ({type(exc).__name__})"
+    if reason is None:
+        _completion_receipt.record_stage("local_patches", "success")
+        return
+
+    # Neither the parent's fallback nor atexit may start the unverified tree.
+    # Keep the existing paused-set obligation and the new source; do not roll back.
+    _settle_windows_resume(request)
+    token = request.get("windows_resume")
+    if token:
+        token["resume_needed"] = False
+        token["resume_deferred"] = reason
+        token["required_local_patches_blocked"] = True
+        from hermes_cli import update_pause_record
+        update_pause_record.sync(token)
+    _completion_receipt.record_stage("local_patches", "failed")
+    _completion_receipt.record_user_action("required_local_patches", reason)
+    _completion_receipt.record_stop_reason("required_local_patches_failed")
+    print(f"✗ {reason}. Updated source is kept; paused gateways remain stopped. "
+          f"Repair the required patches in {script.parent} before retrying the update.")
+    _completion_receipt.finalize_pending_update_receipt(1, "required_local_patches_failed")
+    raise SystemExit(1)
+
+
 def _complete_source_update(request: dict | None) -> None:
     # Never "Update complete!" while this run's local patches sit unrestored in the stash (#122557).
     unrestored = _unrestored_autostash_notice()
@@ -775,6 +818,7 @@ def _complete_source_update(request: dict | None) -> None:
         if unrestored:
             print(unrestored)
         stop_for_relaunch(incomplete=True)
+    _apply_required_local_patches_before_completion(request)
     if unrestored:
         request["completion_message"] = unrestored
     from copy import deepcopy

@@ -383,6 +383,23 @@ def tree_is_whole(token: dict, root: Path | None = None) -> tuple[bool, str]:
     """May paused gateways start on this checkout now? ``(verdict, reason when not)``."""
     from hermes_cli._early_recovery import interrupted_pull_marker
     root = root or install_root()
+    if token.get("required_local_patches_blocked"):
+        # A previous update retained this pause after a required patch failed.
+        # Verify only: orphan recovery must not apply patches or run the watcher.
+        patch_dir = root.parent / "local-patches"
+        script = patch_dir / "apply-local-patches.py"
+        if not script.is_file() or not (patch_dir / "hermes-required-update-order.patch").is_file():
+            return False, "required local patch verification is unavailable"
+        try:
+            result = subprocess.run(
+                [sys.executable, str(script), "--verify-required-for-update"], cwd=root,
+                env=dict(os.environ, LOCAL_PATCHES_HERMES_HOME=str(root.parent)),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=35, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return False, "required local patch verification could not finish"
+        if result.returncode:
+            return False, "required local patches are not verified; repair them before resuming"
+        token.pop("required_local_patches_blocked", None)
     if (root / ".git").exists():
         if interrupted_pull_marker(root).exists():
             return False, "the checkout is mid-pull (interrupted-pull marker present)"
