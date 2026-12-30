@@ -74,8 +74,8 @@ def _named_generation(fd: int) -> str:
 
 
 def _pipe_with(data: bytes) -> int:
-    """A pipe's read end that yields *data* then EOF. A writer thread feeds it, so a set larger
-    than the pipe buffer never blocks the spawn; it ends when the reader closes its end."""
+    """A pipe's read end that yields *data* then EOF. A writer thread feeds it, so restoring
+    declarations never blocks the spawn; it ends when the reader closes its end."""
     read_fd, write_fd = os.pipe()
 
     def feed() -> None:
@@ -88,11 +88,9 @@ def _pipe_with(data: bytes) -> int:
         finally:
             os.close(write_fd)
 
-    if len(data) <= 4096:  # fits the pipe buffer on every POSIX host: no thread needed
-        feed()
-    else:
-        # health: allow HX012 -- writes bytes already in hand to a pipe; reads no scope, config or home
-        threading.Thread(target=feed, name="hermes-secret-restore", daemon=True).start()
+    # Pipe capacity is host-dependent; even small declarations may need the reader to drain it.
+    # health: allow HX012 -- writes bytes already in hand to a pipe; reads no scope, config or home
+    threading.Thread(target=feed, name="hermes-secret-restore", daemon=True).start()
     return read_fd
 
 

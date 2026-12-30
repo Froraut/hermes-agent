@@ -294,6 +294,22 @@ async def turn_trace_await(span: str, hop: str, awaitable: Any) -> Any:
     return result
 
 
+async def turn_trace_setup_await(span: str, awaitable: Any) -> Any:
+    """Name the current setup await and retain its duration even when Stop cancels it.
+
+    The first-output trace is never printed by a turn stopped before inference.
+    Its setup guard can still report the last phase and its timing, with no
+    input, return value or exception body attached to the diagnostic.
+    """
+    if (trace := TURN_TRACE.get()) is not None:
+        trace.notes["setup_phase"] = span
+    started = time.monotonic()
+    try:
+        return await awaitable
+    finally:
+        turn_trace_span(span, started)
+
+
 @_best_effort()
 def note_first_output(agent: Any, kind: str) -> None:
     """The attempt's first output a user can see: ``text`` after the think/context scrubbers delivered

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Optional
 
 from agent.i18n import t
-from agent.stream_diag import turn_trace_begin, turn_trace_mark
+from agent.stream_diag import TURN_TRACE, turn_trace_begin, turn_trace_mark, turn_trace_setup_await
 from agent.turn_facade_lease import STOPPED_BEFORE_START
 from gateway.config import Platform
 from gateway.turn_setup_io import run_store_setup
@@ -160,15 +160,15 @@ async def run_preagent_setup(runner, event, source, quick_key: str, run_generati
     session_entry = session_id = None
     try:
         async with preagent_setup_guard(runner, quick_key):
-            resolved = await runner._hmwa_resolve_session(event, source)
+            resolved = await turn_trace_setup_await("session_resolve", runner._hmwa_resolve_session(event, source))
             if resolved is None:
                 return None, None
             source, session_entry, session_key = resolved
             session_id = session_entry.session_id  # the conversation it was sent to: /new moves the entry
             turn_trace_mark("resolved")
-            prepared, env_tokens = await runner._hmwa_prepare_turn(
+            prepared, env_tokens = await turn_trace_setup_await("turn_prepare", runner._hmwa_prepare_turn(
                 event, source, session_entry, session_key, quick_key, run_generation,
-            )
+            ))
             if not isinstance(prepared, runner._PreparedTurn):
                 return None, prepared
             hook_ctx = {
@@ -180,7 +180,7 @@ async def run_preagent_setup(runner, event, source, quick_key: str, run_generati
                 "session_id": session_entry.session_id,
                 "message": prepared.message_text[:500],
             }
-            await runner.hooks.emit("agent:start", hook_ctx)
+            await turn_trace_setup_await("agent_start_hooks", runner.hooks.emit("agent:start", hook_ctx))
             from gateway.run_heartbeat_acceptance import heartbeat_owner_is_current
             if not heartbeat_owner_is_current(runner, event, session_key):
                 return (source, session_entry, session_key, prepared, env_tokens, None, None), None
@@ -193,10 +193,13 @@ async def run_preagent_setup(runner, event, source, quick_key: str, run_generati
             if not event.internal:
                 # Persist the coherent context+channel pair before execution: a crash during the
                 # human turn may be followed by an internal startup-resume on the next process.
-                await runner._persist_prompt_pins(session_key, session_entry.session_id)
+                await turn_trace_setup_await("prompt_pins", runner._persist_prompt_pins(session_key, session_entry.session_id))
             end_if_stopped(runner, event, quick_key, run_generation)
             turn_trace_mark("prepared")
     except (PreagentSetupTimeout, PreagentSetupStopped) as ended:
+        if (trace := TURN_TRACE.get()) is not None:
+            logger.info("Pre-agent setup ended: reason=%s %s",
+                        "stopped" if isinstance(ended, PreagentSetupStopped) else "timeout", trace.line())
         # Cancellation doesn't end a session-store worker. Hooks may finish a loop tick
         # with an already resolved entry, but must never wait for that worker again.
         event._setup_ended = True

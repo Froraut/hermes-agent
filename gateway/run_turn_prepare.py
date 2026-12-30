@@ -13,7 +13,7 @@ import threading
 import time
 from agent.i18n import t
 from agent.session_activity import format_iteration_progress
-from agent.stream_diag import turn_trace_await
+from agent.stream_diag import turn_trace_await, turn_trace_setup_await
 from contextlib import nullcontext, suppress
 from contextvars import copy_context
 from gateway.config import Platform
@@ -902,7 +902,8 @@ class GatewayTurnPrepareMixin:
         (inbound text rejected)."""
         from gateway.run import _load_gateway_config
         from approval.yolo import restore_gateway_yolo
-        _was_auto_reset, _is_new_session = await self._hmwa_open_session(session_entry, session_key, source)
+        _was_auto_reset, _is_new_session = await turn_trace_setup_await(
+            "session_open", self._hmwa_open_session(session_entry, session_key, source))
         restore_gateway_yolo(session_key, session_entry.yolo)  # None: TurnRunner seeds the launch policy
         context = build_session_context(source, self.config, session_entry, event)
         # Session context variables for tools (task-local, concurrency-safe)
@@ -944,16 +945,17 @@ class GatewayTurnPrepareMixin:
         if _is_new_session and _auto:
             self._hmwa_auto_load_skills(event, _auto, _quick_key, session_key)
 
-        await self._hmwa_acquire_turn_lease(_quick_key, run_generation, session_entry, _session_env_tokens)
+        await turn_trace_setup_await("turn_lease", self._hmwa_acquire_turn_lease(
+            _quick_key, run_generation, session_entry, _session_env_tokens))
 
         # A stop that arrived before or during the marker write must not leave a crash marker behind.
         end_if_stopped(self, event, _quick_key, run_generation)
         # A turn becomes durable recovery work only after it owns the per-session lease; marking
         # earlier would falsely recover a message that never began processing.
         # A private-reply turn never runs while a marker it cannot clear would resume it in the channel.
-        _marked = await self._mark_durable_active_turn(
+        _marked = await turn_trace_setup_await("durable_marker", self._mark_durable_active_turn(
             event, session_entry.session_key, expected_session_id=session_entry.session_id,
-        )
+        ))
         if not _marked:
             from gateway.run_turn_setup_guard import save_unsaved_touch
             await save_unsaved_touch(self, event)
@@ -971,9 +973,9 @@ class GatewayTurnPrepareMixin:
                 "session_load", "session_loaded",
                 run_store_setup(self, self.async_session_store.load_transcript, session_entry.session_id),
             )
-            history = await self._hmwa_run_session_hygiene(
+            history = await turn_trace_setup_await("hygiene", self._hmwa_run_session_hygiene(
                 event, source, session_entry, session_key, history, _quick_key, run_generation,
-            )
+            ))
             if history is None:
                 self._clear_session_env(_session_env_tokens)
                 from gateway.session_results import record_unexecuted_failure
@@ -983,7 +985,8 @@ class GatewayTurnPrepareMixin:
             from gateway.session_results import record_unexecuted_failure
             return record_unexecuted_failure(t("gateway.errors.history_unavailable")), _session_env_tokens
 
-        await self._hmwa_first_contact_notes(source, history, turn_sidecar_notes, internal=event.internal)
+        await turn_trace_setup_await("first_contact", self._hmwa_first_contact_notes(
+            source, history, turn_sidecar_notes, internal=event.internal))
 
         # Voice channel state rides the user message ONLY when changed (in the system prompt it
         # forced a rebuild + prompt-cache re-key per message).
@@ -992,9 +995,9 @@ class GatewayTurnPrepareMixin:
             turn_sidecar_notes.append(_vc_note)
 
         # Auto-analyze user images so the model gets a description plus the local path.
-        message_text = await self._prepare_profile_scoped_inbound_message_text(
+        message_text = await turn_trace_setup_await("inbound_text", self._prepare_profile_scoped_inbound_message_text(
             event=event, source=source, history=history, session_key=session_key,
-        )
+        ))
         if message_text is None:
             # A refused local turn answers with its refusal (session_context_refs.turn_references).
             return getattr(event, "_gateway_turn_refusal", None), _session_env_tokens
