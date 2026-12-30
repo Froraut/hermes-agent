@@ -46,6 +46,7 @@ import logging
 import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import Sequence
 import itertools
 
@@ -415,12 +416,23 @@ def _run_owner_watched(argv: Sequence[str], kwargs: dict, *, watch_owner: bool =
     the owner's death ends its helpers with it, not git's pid alone (#144439)."""
     input, timeout = kwargs.pop("input", None), kwargs.pop("timeout", None)
     check = kwargs.pop("check", False)
-    if input is not None:
-        kwargs["stdin"] = subprocess.PIPE
     if kwargs.pop("capture_output", False):
         kwargs["stdout"] = kwargs["stderr"] = subprocess.PIPE
-    # detached-spawn: ok — awaited; _owner_watch kills a fetch's group on owner death, and a mutator must finish its write
-    with subprocess.Popen(list(argv), start_new_session=True, **kwargs) as proc:
+    with contextlib.ExitStack() as streams:
+        if input is not None:
+            # On macOS a large batch request and Git's blob output can fill both
+            # blocking pipes before communicate() checks its timeout. A seekable
+            # stdin leaves only output to drain, including for future batch callers.
+            options = {"mode": "w+b"}
+            if isinstance(input, str):
+                options = {"mode": "w+", "encoding": kwargs.get("encoding"), "errors": kwargs.get("errors")}
+            batch = streams.enter_context(tempfile.TemporaryFile(**options))
+            batch.write(input)
+            batch.seek(0)
+            kwargs["stdin"] = batch
+            input = None
+        # detached-spawn: ok — awaited; the owner watchdog kills Git's group on owner death
+        proc = streams.enter_context(subprocess.Popen(list(argv), start_new_session=True, **kwargs))
         dismiss = _owner_watch(proc.pid) if watch_owner else None
         try:
             stdout, stderr = proc.communicate(input, timeout=timeout)
