@@ -442,7 +442,8 @@ class BridgeHandler(BaseHTTPRequestHandler):
             done.set()
             response.close()
             connection.close()
-            watcher.join(timeout=1)
+            # The daemon exits on its next poll; do not hold downstream EOF for it.
+            watcher.join(timeout=0)
 
     def _local(self, body: bytes, auth: str) -> int:
         headers = list(self.headers.items())

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import gzip
 import http.client
+import io
 import json
 import threading
 from contextlib import contextmanager
@@ -259,6 +260,52 @@ def test_client_reset_cancels_waiting_upstream(monkeypatch):
     handler._watch_disconnect([upstream], done, cancelled)
     assert cancelled.is_set()
     assert upstream.closed.is_set()
+
+
+def test_completed_response_does_not_wait_for_disconnect_observer():
+    done = threading.Event()
+    release_observer = threading.Event()
+    observer_ready = threading.Event()
+    blocking_join_requested = threading.Event()
+
+    def observe_disconnect():
+        observer_ready.set()
+        done.wait()
+        release_observer.wait()
+
+    class DisconnectObserver(threading.Thread):
+        def join(self, timeout=None):
+            if timeout is None or timeout > 0:
+                blocking_join_requested.set()
+            return super().join(timeout)
+
+    class Response(io.BytesIO):
+        status = 200
+        reason = "OK"
+
+        def getheaders(self):
+            return [("Content-Type", "text/event-stream")]
+
+    observer = DisconnectObserver(target=observe_disconnect, daemon=True)
+    response = Response(b"data: [DONE]\n\n")
+    connection = io.BytesIO()
+    handler = object.__new__(BridgeHandler)
+    handler.request_version = "HTTP/1.1"
+    handler.wfile = io.BytesIO()
+    observer.start()
+    try:
+        assert observer_ready.wait(3), "disconnect observer did not start"
+        status = handler._finish_relay((connection, response, done, observer))
+        assert status == 200
+        assert handler.wfile.getvalue().endswith(b"\r\n\r\ndata: [DONE]\n\n")
+        assert done.is_set()
+        assert response.closed and connection.closed
+        assert observer.is_alive(), "fixture must retain the exiting observer"
+        assert not blocking_join_requested.is_set(), "completed response waited for disconnect observer"
+    finally:
+        done.set()
+        release_observer.set()
+        threading.Thread.join(observer, timeout=3)
 
 
 def test_cli_accepts_bom_prefixed_key_file(tmp_path, monkeypatch, capsys):
