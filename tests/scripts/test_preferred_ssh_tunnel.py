@@ -87,6 +87,46 @@ class PreferredSshTunnelTests(unittest.TestCase):
         self.assertEqual(probe.call_args.kwargs["stdout"], subprocess.DEVNULL)
         self.assertEqual(probe.call_args.kwargs["stderr"], subprocess.PIPE)
 
+    def test_laptop_stays_on_its_own_route_when_lan_is_available_or_down(self):
+        forward = "127.0.0.1:39804:127.0.0.1:39796"
+        for code, destination in ((0, "alex-laptop-lan"), (255, "desktop-37okopa")):
+            with self.subTest(code=code):
+                result, probe, execute, out, err = self.run_main(
+                    probe_result=code, arguments=["--target", "laptop", "-L", forward]
+                )
+                self.assertEqual((result, out, err), (0, "", ""))
+                self.assertEqual(probe.call_args.args[0][-2:], ["alex-laptop-lan", "exit"])
+                self.assertEqual(execute.call_args.args[1][-3:], ["-L", forward, destination])
+
+    def test_laptop_check_only_after_timeout_has_no_tunnel_side_effect(self):
+        _, _, execute, out, err = self.run_main(
+            probe_error=subprocess.TimeoutExpired("probe", 4.0),
+            arguments=["--target", "laptop", "--check-only"],
+        )
+        self.assertEqual((out, err), ("desktop-37okopa\n", ""))
+        execute.assert_not_called()
+
+    def test_native_lan_interface_is_scoped_to_the_verified_lan_route(self):
+        for code in (0, 255):
+            with self.subTest(code=code):
+                _, probe, execute, _, _ = self.run_main(
+                    probe_result=code,
+                    arguments=["--target", "laptop", "--lan-interface", "en0",
+                               "-L", "127.0.0.1:39804:127.0.0.1:39796"],
+                )
+                lan_probe = probe.call_args.args[0]
+                self.assertIn("ProxyCommand=none", lan_probe)
+                self.assertEqual(lan_probe[lan_probe.index("-B") + 1], "en0")
+                argv = execute.call_args.args[1]
+                if code == 0:
+                    self.assertEqual(argv[-1], "alex-laptop-lan")
+                    self.assertIn("ProxyCommand=none", argv)
+                    self.assertEqual(argv[argv.index("-B") + 1], "en0")
+                else:
+                    self.assertEqual(argv[-1], "desktop-37okopa")
+                    self.assertNotIn("-B", argv)
+                    self.assertNotIn("ProxyCommand=none", argv)
+
     def test_probe_failure_uses_original_alias(self):
         _, probe, execute, output, error = self.run_main(probe_result=255)
 
